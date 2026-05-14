@@ -1,86 +1,115 @@
-This is a Kotlin Multiplatform project targeting Android, iOS, Web, Server.
+# kmp-wizard compiler benchmarks
 
-* [/composeApp](./composeApp/src) is for code that will be shared across your Compose Multiplatform applications.
-  It contains several subfolders:
-    - [commonMain](./composeApp/src/commonMain/kotlin) is for code that’s common for all targets.
-    - Other folders are for Kotlin code that will be compiled for only the platform indicated in the folder name.
-      For example, if you want to use Apple’s CoreCrypto for the iOS part of your Kotlin app,
-      the [iosMain](./composeApp/src/iosMain/kotlin) folder would be the right place for such calls.
-      Similarly, if you want to edit the Desktop (JVM) specific part, the [jvmMain](./composeApp/src/jvmMain/kotlin)
-      folder is the appropriate location.
+A small Kotlin Multiplatform project (Android / iOS / JS / Wasm / JVM / Native /
+Ktor server) used as a fixture for benchmarking the Kotlin compiler across
+targets. The project itself is the stock KMP wizard output; the value is in the
+build wiring that lets a compiler developer point any Kotlin build at it and
+collect a structured per-phase report.
 
-* [/iosApp](./iosApp/iosApp) contains iOS applications. Even if you’re sharing your UI with Compose Multiplatform,
-  you need this entry point for your iOS app. This is also where you should add SwiftUI code for your project.
+## What you get
 
-* [/server](./server/src/main/kotlin) is for the Ktor server application.
+1. A reproducible Gradle invocation per target that runs a single Kotlin compile
+   task in isolation (no daemon, no cache, no parallelism, no Yarn lock store).
+2. A JSON build report written to `buildjson/<target>/` containing per-phase
+   timings (CODE_ANALYSIS, IR_LINKING, CODE_GENERATION, BACKEND, ...).
+3. `buildjson/inspect_report.py` — a reader that prints a per-task breakdown of
+   the compiler pipeline metrics from those JSON reports.
 
-* [/shared](./shared/src) is for the code that will be shared between all targets in the project.
-  The most important subfolder is [commonMain](./shared/src/commonMain/kotlin). If preferred, you
-  can add code to the platform-specific folders here too.
+## Pointing the build at a custom Kotlin
 
-### Build and Run Android Application
+The build reads the Kotlin version, repo, and compiler flags from Gradle
+properties (see `build.gradle.kts` and `settings.gradle.kts`):
 
-To build and run the development version of the Android app, use the run configuration from the run widget
-in your IDE’s toolbar or build it directly from the terminal:
+| Property                            | Effect                                                                 |
+| ----------------------------------- | ---------------------------------------------------------------------- |
+| `kotlin_repo_url`                   | Extra Maven repo prepended to plugin and dependency resolution         |
+| `kotlin_version`                    | Overrides the `kotlin` version in the version catalog                  |
+| `kotlin.native.version`             | Kotlin/Native distribution version                                     |
+| `kotlin_language_version`           | Sets `languageVersion` on every Kotlin compile task                    |
+| `kotlin_api_version`                | Sets `apiVersion` on every Kotlin compile task                         |
+| `kotlin_additional_cli_options`     | Space-separated args appended to `freeCompilerArgs`                    |
 
-- on macOS/Linux
-  ```shell
-  ./gradlew :composeApp:assembleDebug
-  ```
-- on Windows
-  ```shell
-  .\gradlew.bat :composeApp:assembleDebug
-  ```
+Two common sources for a custom build:
 
-### Build and Run Server
+- **mavenLocal** — publish your Kotlin build with `./gradlew install` in the
+  Kotlin repo, then pass `-Pkotlin_repo_url=file://$HOME/.m2/repository` (or
+  drop the property and add `mavenLocal()` to `settings.gradle.kts` if you
+  prefer).
+- **JetBrains dev repo** — e.g.
+  `-Pkotlin_repo_url=https://packages.jetbrains.team/maven/p/kt/dev/` with a
+  `-dev-NNNN` version.
 
-To build and run the development version of the server, use the run configuration from the run widget
-in your IDE’s toolbar or run it directly from the terminal:
+## Running a benchmark
 
-- on macOS/Linux
-  ```shell
-  ./gradlew :server:run
-  ```
-- on Windows
-  ```shell
-  .\gradlew.bat :server:run
-  ```
+Pick the task for your target, then run the command below. The flags matter:
+they isolate the measurement (`--no-parallel --max-workers=1
+--no-build-cache`, daemon off), skip Yarn lock writes for JS/Wasm
+(`-x kotlinStoreYarnLock`), and request a JSON report under
+`buildjson/<target>/`.
 
-### Build and Run Web Application
+| Target | Gradle task                                |
+| ------ | ------------------------------------------ |
+| JVM    | `compileKotlinJvm`                         |
+| JS     | `compileProductionExecutableKotlinJs`      |
+| Wasm   | `compileProductionExecutableKotlinWasmJs`  |
+| Native | `linkReleaseFrameworkIosArm64`             |
 
-To build and run the development version of the web app, use the run configuration from the run widget
-in your IDE's toolbar or run it directly from the terminal:
+Example — Wasm, against a JetBrains dev build:
 
-- for the Wasm target (faster, modern browsers):
-    - on macOS/Linux
-      ```shell
-      ./gradlew :composeApp:wasmJsBrowserDevelopmentRun
-      ```
-    - on Windows
-      ```shell
-      .\gradlew.bat :composeApp:wasmJsBrowserDevelopmentRun
-      ```
-- for the JS target (slower, supports older browsers):
-    - on macOS/Linux
-      ```shell
-      ./gradlew :composeApp:jsBrowserDevelopmentRun
-      ```
-    - on Windows
-      ```shell
-      .\gradlew.bat :composeApp:jsBrowserDevelopmentRun
-      ```
+```shell
+./gradlew clean compileProductionExecutableKotlinWasmJs \
+  --no-parallel --max-workers=1 --no-build-cache \
+  -x kotlinStoreYarnLock \
+  -Pkotlin_repo_url="https://packages.jetbrains.team/maven/p/kt/dev/" \
+  -Pkotlin_version=2.4.20-dev-3418 \
+  -Pkotlin.native.version=2.4.20-dev-3418 \
+  -Pkotlin_language_version=2.4 \
+  -Pkotlin_api_version=2.4 \
+  -Pkotlin.native.enableKlibsCrossCompilation=false \
+  -Pkotlin_additional_cli_options=-Xdetailed-perf \
+  -Pkotlin.build.report.output=JSON \
+  -Pkotlin.build.report.json.directory=buildjson/wasm \
+  -Dorg.gradle.daemon=false
+```
 
-### Build and Run iOS Application
+For another target, replace the task name and the
+`-Pkotlin.build.report.json.directory` value (e.g. `buildjson/jvm`,
+`buildjson/js`, `buildjson/native`). `-x kotlinStoreYarnLock` is only relevant
+for JS/Wasm but is harmless on JVM/Native. `-Xdetailed-perf` is what makes the
+report include the per-phase breakdown — keep it.
 
-To build and run the development version of the iOS app, use the run configuration from the run widget
-in your IDE’s toolbar or open the [/iosApp](./iosApp) directory in Xcode and run it from there.
+The JSON report lands at
+`buildjson/<target>/kmp-wizard-build-<timestamp>-0.json`.
 
----
+## Reading the report
 
-Learn more about [Kotlin Multiplatform](https://www.jetbrains.com/help/kotlin-multiplatform-dev/get-started.html),
-[Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform/#compose-multiplatform),
-[Kotlin/Wasm](https://kotl.in/wasm/)…
+```shell
+python3 buildjson/inspect_report.py buildjson/wasm
+# or a single file
+python3 buildjson/inspect_report.py buildjson/wasm/kmp-wizard-build-2026-05-14-12-24-34-0.json
+# or every target at once
+python3 buildjson/inspect_report.py buildjson
+```
 
-We would appreciate your feedback on Compose/Web and Kotlin/Wasm in the public Slack
-channel [#compose-web](https://slack-chats.kotlinlang.org/c/compose-web).
-If you face any issues, please report them on [YouTrack](https://youtrack.jetbrains.com/newIssue?project=CMP).
+For each Kotlin compile/link task in the report it prints:
+
+- The stage label — `STAGE 1` (klib/code gen), `STAGE 2` (klibs → binary), or
+  `JVM-SINGLE` (frontend + bytecode in one task).
+- The task class and wall-clock total.
+- A table of pipeline metrics (`COMPILER_PERFORMANCE`, `CODE_ANALYSIS`,
+  `IR_LINKING`, `CODE_GENERATION`, `BACKEND`, ...) with both the raw value
+  reported under that name and the sum of its direct children, plus `% of CP`
+  for descendants. Use both columns: parent metrics like `COMPILER_PERFORMANCE`
+  or `CODE_GENERATION` are sometimes missing a raw entry, in which case the
+  children-sum is authoritative.
+- A `derived COMPILER_PERFORMANCE` / `derived CODE_GENERATION` line that
+  computes those parents when they aren't emitted raw.
+- For Native, the top BACKEND children (LLVM passes) — but trust the raw
+  `BACKEND` value, not the children-sum: LLVM passes are reported with a
+  flattened dotted hierarchy and the children double-count.
+- An `IR_PRE_LOWERING` top-5 phases and `CODE_GENERATION` children breakdown
+  when present.
+
+If a stage-2 task emits no pipeline metrics at all, the tool flags that
+explicitly — only `NON_INCREMENTAL_COMPILATION_DAEMON` wall time is available
+there.
