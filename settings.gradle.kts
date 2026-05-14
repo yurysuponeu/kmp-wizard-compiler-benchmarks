@@ -2,29 +2,31 @@ rootProject.name = "kmp-wizard"
 enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 
 pluginManagement {
-    repositories {
-        google {
-            mavenContent {
-                includeGroupAndSubgroups("androidx")
-                includeGroupAndSubgroups("com.android")
-                includeGroupAndSubgroups("com.google")
+    listOf(repositories, dependencyResolutionManagement.repositories).forEach {
+        it.apply {
+            val kotlin_repo_url: String? by settings
+            kotlin_repo_url?.let { maven(it) }
+            google {
+                mavenContent {
+                    includeGroupAndSubgroups("androidx")
+                    includeGroupAndSubgroups("com.android")
+                    includeGroupAndSubgroups("com.google")
+                }
             }
+            mavenCentral()
+            gradlePluginPortal()
         }
-        mavenCentral()
-        gradlePluginPortal()
     }
 }
 
 dependencyResolutionManagement {
-    repositories {
-        google {
-            mavenContent {
-                includeGroupAndSubgroups("androidx")
-                includeGroupAndSubgroups("com.android")
-                includeGroupAndSubgroups("com.google")
+    versionCatalogs {
+        create("libs") {
+            val kotlin_version: String? = settings.providers.gradleProperty("kotlin_version").orNull
+            if (kotlin_version != null) {
+                version("kotlin", kotlin_version)
             }
         }
-        mavenCentral()
     }
 }
 
