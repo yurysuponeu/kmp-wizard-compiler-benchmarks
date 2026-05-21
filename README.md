@@ -110,6 +110,6 @@ For each Kotlin compile/link task in the report it prints:
 - An `IR_PRE_LOWERING` top-5 phases and `CODE_GENERATION` children breakdown
   when present.
 
-If a stage-2 task emits no pipeline metrics at all, the tool flags that
-explicitly — only `NON_INCREMENTAL_COMPILATION_DAEMON` wall time is available
-there.
+Stage-2 tasks (klib linking) now emit a full pipeline breakdown for all
+backends — `IR_LINKING`, `IR_LOWERING`, and `BACKEND` are present for JS,
+Wasm, and Native. The same metrics table format applies to both stages.
